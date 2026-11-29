@@ -1,4 +1,4 @@
-# fly.toml app configuration file generated for dyce-backend on 2026-11-29T01:52:05Z
+# fly.toml app configuration file generated for dyce-backend on 2026-11-29T15:30:11Z
 #
 # See https://docs.fly.io/reference/configuration for information about how to use this file.
 #
@@ -47,3 +47,8 @@ kill_timeout = '40s'
   cpus = 1
   memory_mb = 2048
   processes = ['app']
+
+[[restart]]
+  policy = 'on-failure'
+  processes = ['app']
+  retries = 20
