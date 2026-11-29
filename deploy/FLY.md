@@ -105,6 +105,11 @@ polls the app's `/health/ready` (up to 4 minutes) and fails unless it reports **
 old machine because of a failed health check shows up as a red run, not a green one. _Run workflow_ also lets you redeploy one service (`api` or `game-server`)
 or deploy `main` to staging.
 
+**The quick way:** after `gh auth login` and `fly auth login`, run `bash deploy/setup-github-deploy.sh --dry-run` to see every step, then `bash deploy/setup-github-deploy.sh`.
+It creates the two staging Fly apps, the GitHub environments (you as the required reviewer on `production`, which may only deploy `main`), one Fly deploy token per app
+stored straight into the environment secrets (never displayed), and the variable `FLY_DEPLOY=true`. It does **not** set the Fly apps' own secrets (section 3): do that first,
+or pass `--leave-deploy-off` and switch the variable on later. The manual steps it replaces:
+
 **Set it up once:**
 
 1. Create the four Fly apps (section 2) and set their secrets (section 3; staging uses the staging database). Both API apps also need `MIGRATION_DATABASE_URL`
