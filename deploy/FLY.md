@@ -63,6 +63,22 @@ fly deploy --config apps/api/fly.toml --remote-only \
            --build-arg RELEASE=$(git rev-parse --short=12 HEAD)
 ```
 
+That form is for **Git Bash, macOS and Linux**. `$(...)` and `\` mean nothing to Windows `cmd`, which passes `--short=12` to `fly` as a flag ("unknown flag: --short"). The same two deploys in the other Windows shells:
+
+```powershell
+# PowerShell
+fly deploy --config apps/game-server/fly.toml --remote-only --build-arg "RELEASE=$(git rev-parse --short=12 HEAD)"
+fly deploy --config apps/api/fly.toml --remote-only --build-arg "RELEASE=$(git rev-parse --short=12 HEAD)"
+```
+
+```bat
+:: cmd.exe
+for /f %i in ('git rev-parse --short=12 HEAD') do fly deploy --config apps/game-server/fly.toml --remote-only --build-arg RELEASE=%i
+for /f %i in ('git rev-parse --short=12 HEAD') do fly deploy --config apps/api/fly.toml --remote-only --build-arg RELEASE=%i
+```
+
+`RELEASE` only labels the build (it shows in `/health/ready`, logs and Sentry), so `--build-arg RELEASE=manual` also works if you do not mind losing the commit in it.
+
 Check: `fly status --app dyce-backend`, then `curl https://dyce-backend.fly.dev/health/ready` (and the same for `dyce-game-server`).
 Restarting the game server **forfeits every live Pool match** (`RUNBOOK.md` section 8 in the app repo): deploy it when few rooms are open.
 
