@@ -177,6 +177,10 @@ that folder as the context, which fails here ("`/apps/game-server`: not found") 
 - **Or fix the integration:** Working directory = the repository root (empty or `.`), fly.toml path = `apps/game-server/fly.toml` (`apps/api/fly.toml` for the API), branch = `main`.
   The `[build] dockerfile` line in each config finds the Dockerfile next to it. Do not run both: two systems deploying the same app race each other.
 
+**Do not use the dashboard's "Scale" or "Edit config" screens either.** They commit to `main` through a `flyio-scale-from-ui` branch and rewrite `fly.toml`: on 2026-11-29 that
+dropped every comment, added a second `[[vm]]` block (`performance-1x`, 2 GB) and left three API machines running in three regions. The API must be ONE machine in `ams`.
+If it happens again: restore the file from git, then `fly scale count 1 --region ams --app dyce-backend` removes the extra machines.
+
 ## 8. Limits, scaling and rollback
 
 - **Exactly one machine per app** (`min_machines_running = 1`, auto-stop off). Do not run `fly scale count 2`: the chat hub and the rooms are in
