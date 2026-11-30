@@ -350,8 +350,21 @@ describe('playing', () => {
       60_000,
     );
     const pot = 3 * FEE;
+    // 50/30/20 by place. Whether two seats tie depends on how the bots' cards fell, and a tie is paid by sharing
+    // the slots it covers (the settlement function groups equal placements and splits the sum of their slots), so
+    // the expected split is worked out from the placements the game produced, not assumed to be 1st, 2nd, 3rd.
+    const slots = [pot * 0.5, pot * 0.3, pot * 0.2];
     const byPlace = [...done.results!].sort((a, b) => a.placement - b.placement);
-    expect(byPlace.map((r) => r.payoutKobo)).toEqual([pot * 0.5, pot * 0.3, pot * 0.2]);
+    let slot = 0;
+    while (slot < byPlace.length) {
+      const group = byPlace.filter((r) => r.placement === byPlace[slot]!.placement);
+      const total = slots.slice(slot, slot + group.length).reduce((a, b) => a + b, 0);
+      const paid = group.map((r) => r.payoutKobo ?? 0);
+      expect(paid.reduce((a, b) => a + b, 0)).toBe(total);
+      for (const p of paid) expect(p).toBeGreaterThanOrEqual(Math.floor(total / group.length));
+      slot += group.length;
+    }
+    expect(byPlace.reduce((sum, r) => sum + (r.payoutKobo ?? 0), 0)).toBe(pot);
     for (const r of done.results!) {
       expect(await balanceOf(db, r.userId)).toBe(GRANT - FEE + (r.payoutKobo ?? 0));
     }
