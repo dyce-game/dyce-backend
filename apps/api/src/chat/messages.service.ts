@@ -600,10 +600,30 @@ export class MessagesService {
     return { readAt: now.toISOString() };
   }
 
-  /** "Accept" a request (or an ignored one): it becomes a normal conversation. Idempotent. */
+  /**
+   * "Accept" a request (or an ignored one): it becomes a normal conversation. Idempotent.
+   *
+   * If the sender also asked to be your friend (a pending or ignored friend request from them), accepting their
+   * chat is the same "yes": the friendship is accepted too, as `FriendsService.sendRequest` already does when you add
+   * back someone who asked first. Without this the chat opened but they stayed a non-friend: missing from your
+   * friends list and from New Chat, and Pool games to them were refused. A block between you stops it.
+   */
   async accept(userId: string, conversationId: string): Promise<ConversationSummary> {
     const seat = await this.seat(this.pool, userId, conversationId);
-    if (seat.myState !== 'active') await this.setState(this.pool, conversationId, userId, 'active');
+    const now = this.clock();
+    await withTx(this.pool, async (c) => {
+      await lockPair(c, userId, seat.peerId);
+      if (seat.myState !== 'active') await this.setState(c, conversationId, userId, 'active');
+      await c.query(
+        `UPDATE friendships SET status = 'accepted', responded_at = $3
+          WHERE user_low = LEAST($1::uuid, $2::uuid) AND user_high = GREATEST($1::uuid, $2::uuid)
+            AND status IN ('pending', 'declined') AND requested_by = $2::uuid
+            AND NOT EXISTS (SELECT 1 FROM blocks
+                             WHERE (blocker_id = $1::uuid AND blocked_id = $2::uuid)
+                                OR (blocker_id = $2::uuid AND blocked_id = $1::uuid))`,
+        [userId, seat.peerId, now],
+      );
+    });
     return this.get(userId, conversationId);
   }
 

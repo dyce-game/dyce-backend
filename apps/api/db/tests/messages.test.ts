@@ -373,6 +373,62 @@ describe('messages from someone who is not a friend (Requests)', () => {
     await expect(chat.accept(me.id, conv)).resolves.toMatchObject({ state: 'active' }); // idempotent
   });
 
+  it('accepting the chat of someone who also asked to be your friend makes you friends', async () => {
+    // the reported bug: they asked for friendship and sent a message; accepting it in Requests left them a non-friend
+    const asker = await person();
+    const me = await person();
+    await friends.sendRequest(asker.id, me.id);
+    const conv = await open(asker, me);
+    await say(asker, conv, 'hi, it is me');
+    expect((await friends.list(me.id)).friends).toEqual([]);
+
+    await chat.accept(me.id, conv);
+
+    expect((await friends.list(me.id)).friends.map((f) => f.id)).toEqual([asker.id]);
+    expect((await friends.list(asker.id)).friends.map((f) => f.id)).toEqual([me.id]);
+    expect((await friends.requests(me.id)).incoming).toEqual([]);
+    expect((await chat.list(me.id)).conversations[0]).toMatchObject({
+      peer: { relationship: 'friends' },
+    });
+    await chat.accept(me.id, conv); // idempotent
+    expect((await friends.list(me.id)).friends).toHaveLength(1);
+  });
+
+  it('accepting a chat from a stranger who never asked for friendship does not make you friends', async () => {
+    const stranger = await person();
+    const me = await person();
+    const conv = await open(stranger, me);
+    await say(stranger, conv, 'hi');
+    await chat.accept(me.id, conv);
+    expect((await friends.list(me.id)).friends).toEqual([]);
+  });
+
+  it('accepting does not turn YOUR OWN friend request into a friendship', async () => {
+    const other = await person();
+    const me = await person();
+    await friends.sendRequest(me.id, other.id); // I asked them; they have not answered
+    const conv = await open(other, me);
+    await say(other, conv, 'hey');
+    await chat.accept(me.id, conv);
+    expect((await friends.list(me.id)).friends).toEqual([]);
+    expect((await friends.requests(me.id)).outgoing).toHaveLength(1);
+  });
+
+  it('accepting does not make friends across a block', async () => {
+    const asker = await person();
+    const me = await person();
+    await friends.sendRequest(asker.id, me.id);
+    const conv = await open(asker, me);
+    await say(asker, conv, 'hi');
+    await block(me, asker);
+    await chat.accept(me.id, conv).catch(() => undefined);
+    const row = await db.admin.query(
+      `SELECT status FROM friendships WHERE user_low = LEAST($1::uuid, $2::uuid) AND user_high = GREATEST($1::uuid, $2::uuid)`,
+      [me.id, asker.id],
+    );
+    expect(row.rows[0]).toMatchObject({ status: 'pending' });
+  });
+
   it('declining hides it silently, and the sender is told nothing', async () => {
     const stranger = await person();
     const me = await person();
