@@ -36,6 +36,7 @@ fly secrets set --app dyce-backend \
   DATABASE_URL='postgres://<dyce_api login>@<host>/dyce' \
   MIGRATION_DATABASE_URL='postgres://<owner login>@<host>/dyce' \
   JWT_SECRET='<48+ random chars>' PHONE_HASH_SALT='<48+ random chars>' INTERNAL_SECRET='<48+ random chars>' \
+  ARKESEL_API_KEY='<main SMS key>' ARKESEL_SENDER_ID='Dyce' \
   TERMII_API_KEY='...' TERMII_SENDER_ID='Dyce' \
   TWILIO_ACCOUNT_SID='...' TWILIO_AUTH_TOKEN='...' TWILIO_MESSAGING_SERVICE_SID='...' \
   RESEND_API_KEY='re_...' EMAIL_FROM='Dyce <login@mail.dyce.games>' \

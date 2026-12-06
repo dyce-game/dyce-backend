@@ -99,6 +99,13 @@ describe('validateEnv', () => {
         validateEnv({ ...real, TWILIO_ACCOUNT_SID: 'a', TWILIO_AUTH_TOKEN: 't' }),
       ).toThrow(/SMS_DRIVER/);
     });
+    it('accepts Arkesel alone (its key is all it needs; the sender name defaults to Dyce)', () => {
+      const env = validateEnv({ ...real, ARKESEL_API_KEY: 'k' });
+      expect(env.ARKESEL_SENDER_ID).toBe('Dyce');
+      expect(() =>
+        validateEnv({ ...real, ARKESEL_API_KEY: 'k', ARKESEL_SENDER_ID: 'x'.repeat(12) }),
+      ).toThrow(/ARKESEL_SENDER_ID/);
+    });
     it('accepts Termii alone, Twilio alone, or both', () => {
       expect(validateEnv({ ...real, TERMII_API_KEY: 'k', TERMII_SENDER_ID: 'Dyce' })).toBeTruthy();
       expect(

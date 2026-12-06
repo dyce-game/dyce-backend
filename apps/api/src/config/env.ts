@@ -44,6 +44,11 @@ export const envSchema = z
     EMAIL_REPLY_TO: optional(z.string().min(5).max(200)),
     /** Tests and proxies only; defaults to https://api.resend.com. */
     RESEND_BASE_URL: optional(z.url()),
+    /** Arkesel One Time Password API (ADR-049): makes, sends and checks the phone sign-in codes. The MAIN SMS key. */
+    ARKESEL_API_KEY: optional(z.string().min(1)),
+    /** The "from" name on the code, 11 characters at most, registered with Arkesel. */
+    ARKESEL_SENDER_ID: z.string().min(1).max(11).default('Dyce'),
+    ARKESEL_BASE_URL: optional(z.url()),
     TERMII_API_KEY: optional(z.string().min(1)),
     TERMII_SENDER_ID: optional(z.string().min(1)),
     TERMII_BASE_URL: optional(z.url()),
@@ -142,10 +147,10 @@ export const envSchema = z
         );
       }
     }
-    if (env.SMS_DRIVER === 'real' && !hasTermii(env) && !hasTwilio(env)) {
+    if (env.SMS_DRIVER === 'real' && !hasArkesel(env) && !hasTermii(env) && !hasTwilio(env)) {
       fail(
         'SMS_DRIVER',
-        'real SMS needs Termii (key + sender id) or Twilio (sid + token + from/messaging service)',
+        'real SMS needs Arkesel (ARKESEL_API_KEY), Termii (key + sender id) or Twilio (sid + token + from/messaging service)',
       );
     }
   });
@@ -158,6 +163,10 @@ export function isSenderAddress(value: string): boolean {
   const bare = /^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/;
   const named = /^[^<>@\r\n]{1,100}<[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+>$/;
   return bare.test(v) || named.test(v);
+}
+
+export function hasArkesel(env: Pick<Env, 'ARKESEL_API_KEY'>): boolean {
+  return Boolean(env.ARKESEL_API_KEY);
 }
 
 export function hasTermii(env: Pick<Env, 'TERMII_API_KEY' | 'TERMII_SENDER_ID'>): boolean {

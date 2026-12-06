@@ -7,7 +7,8 @@ import { LedgerModule } from '../ledger/ledger.module.ts';
 import { LedgerRepo } from '../ledger/ledger.repo.ts';
 import { ProfileController } from '../profile/profile.controller.ts';
 import { ProfileService } from '../profile/profile.service.ts';
-import { buildSmsProvider } from '../sms/sms.factory.ts';
+import { buildOtpProvider, buildSmsProvider } from '../sms/sms.factory.ts';
+import type { OtpProvider } from '../sms/otp-provider.ts';
 import type { SmsProvider } from '../sms/sms-provider.ts';
 import { buildEmailProvider } from '../email/email.factory.ts';
 import type { EmailProvider } from '../email/email-provider.ts';
@@ -18,6 +19,8 @@ import { parseReviewLogins } from './review-logins.ts';
 import { TokenService } from './tokens.ts';
 
 const SMS_PROVIDER = Symbol('SMS_PROVIDER');
+/** `null` unless real SMS and ARKESEL_API_KEY: phone codes are then made and checked by Arkesel. */
+const OTP_PROVIDER = Symbol('OTP_PROVIDER');
 /** `null` when EMAIL_AUTH_ENABLED=false: email sign-in is then off everywhere. */
 const EMAIL_PROVIDER = Symbol('EMAIL_PROVIDER');
 const log = new Logger('Auth');
@@ -53,6 +56,11 @@ export class AuthMaintenance {
         ),
     },
     {
+      // `null` unless real SMS and an Arkesel key: then Arkesel makes, sends and checks the phone codes (ADR-049).
+      provide: OTP_PROVIDER,
+      useFactory: (): OtpProvider | null => buildOtpProvider(validateEnv(process.env)),
+    },
+    {
       provide: EMAIL_PROVIDER,
       useFactory: (): EmailProvider | null => {
         const env = validateEnv(process.env);
@@ -61,12 +69,13 @@ export class AuthMaintenance {
     },
     {
       provide: AuthService,
-      inject: [PG_POOL, SMS_PROVIDER, TokenService, EMAIL_PROVIDER],
+      inject: [PG_POOL, SMS_PROVIDER, TokenService, EMAIL_PROVIDER, OTP_PROVIDER],
       useFactory: (
         pool: pg.Pool,
         sms: SmsProvider,
         tokens: TokenService,
         email: EmailProvider | null,
+        otp: OtpProvider | null,
       ) => {
         const env = validateEnv(process.env);
         return new AuthService(
@@ -83,6 +92,7 @@ export class AuthMaintenance {
           () => new Date(),
           { warn: (m) => log.warn(m) },
           email ?? undefined,
+          otp ?? undefined,
         );
       },
     },

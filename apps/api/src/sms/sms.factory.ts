@@ -1,4 +1,5 @@
-import { hasTermii, hasTwilio, type Env } from '../config/env.ts';
+import { hasArkesel, hasTermii, hasTwilio, type Env } from '../config/env.ts';
+import { ArkeselOtpProvider, type OtpProvider } from './otp-provider.ts';
 import {
   ConsoleSmsProvider,
   RoutedSmsProvider,
@@ -7,6 +8,20 @@ import {
   type SmsDeliveryError,
   type SmsProvider,
 } from './sms-provider.ts';
+
+/**
+ * The provider that makes, sends and checks phone sign-in codes (ADR-049), or null to use the text-delivery
+ * providers below with a code Dyce made. Only with real SMS and an Arkesel key: development with the console
+ * driver never reaches Arkesel, and the fixed test code and App Review logins never do either.
+ */
+export function buildOtpProvider(env: Env): OtpProvider | null {
+  if (env.SMS_DRIVER !== 'real' || !hasArkesel(env)) return null;
+  return new ArkeselOtpProvider({
+    apiKey: env.ARKESEL_API_KEY!,
+    senderId: env.ARKESEL_SENDER_ID,
+    baseUrl: env.ARKESEL_BASE_URL,
+  });
+}
 
 /** Builds the SMS provider from validated config. Env validation already guarantees a safe combination. */
 export function buildSmsProvider(

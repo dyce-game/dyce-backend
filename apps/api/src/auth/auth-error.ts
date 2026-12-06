@@ -11,6 +11,7 @@ export type AuthErrorCode =
   | 'otp_expired'
   | 'otp_locked'
   | 'sms_failed'
+  | 'otp_check_failed'
   | 'invalid_refresh'
   | 'refresh_reused'
   | 'account_disabled'
@@ -127,6 +128,7 @@ const STATUS: Record<AuthErrorCode, number> = {
   otp_expired: 400,
   otp_locked: 429,
   sms_failed: 502,
+  otp_check_failed: 502,
   invalid_refresh: 401,
   refresh_reused: 401,
   account_disabled: 403,

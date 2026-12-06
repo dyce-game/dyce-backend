@@ -12,6 +12,7 @@ import { withTx } from '../db/tx.ts';
 import { otpEmail } from '../email/email-templates.ts';
 import { EmailDeliveryError, type EmailProvider } from '../email/email-provider.ts';
 import { loadNextStep } from '../profile/onboarding.ts';
+import type { OtpProvider, OtpVerdict } from '../sms/otp-provider.ts';
 import type { SmsProvider } from '../sms/sms-provider.ts';
 import { SmsDeliveryError } from '../sms/sms-provider.ts';
 import { AuthError } from './auth-error.ts';
@@ -68,7 +69,7 @@ type UserRow = {
  * names below are fixed strings chosen here, never user input, so they are safe to put in SQL.
  */
 type Identity =
-  | { kind: 'phone'; hash: Buffer; column: 'phone_hash'; key: string }
+  | { kind: 'phone'; hash: Buffer; column: 'phone_hash'; key: string; e164: string }
   | { kind: 'email'; hash: Buffer; column: 'email_hash'; hint: string; key: string };
 
 /** Who is signed in and how they can sign back in (Settings shows this). */
@@ -84,6 +85,8 @@ export class AuthService {
     private readonly logger: Logger = { warn: () => undefined },
     /** Without a provider, email sign-in is off: every email route answers `email_auth_disabled`. */
     private readonly email?: EmailProvider,
+    /** Makes, sends and checks phone codes itself (Arkesel). Without it Dyce makes the code and `sms` delivers it. */
+    private readonly otp?: OtpProvider,
   ) {}
 
   /** What this server offers, for the app to show or hide the email buttons. */
@@ -101,8 +104,23 @@ export class AuthService {
         hash: hashPhone(this.config.phoneSecret, e164),
         column: 'phone_hash',
         key: reviewKey('phone', e164),
+        e164,
       },
     };
+  }
+
+  /**
+   * Whether this identity's code is made and checked by the OTP provider (Arkesel, ADR-049) rather than by us. Never
+   * for email, and never when the fixed test code or an App Review demo login is in play: those stay local, so
+   * nothing is sent and the code is known.
+   */
+  private usesProviderCode(identity: Identity): boolean {
+    return (
+      identity.kind === 'phone' &&
+      this.otp !== undefined &&
+      this.config.otpTestCode === undefined &&
+      !this.config.reviewCodes?.has(identity.key)
+    );
   }
 
   private emailIdentity(raw: string): { address: string; identity: Identity } {
@@ -221,8 +239,25 @@ export class AuthService {
     if (challenge.expires_at <= now) return new AuthError('otp_expired');
     if (challenge.attempts >= OTP_MAX_ATTEMPTS) return new AuthError('otp_locked');
 
-    const expected = hashOtp(this.config.phoneSecret, challenge.id, code);
-    if (!safeEqual(expected, challenge.code_hash)) {
+    let matches: boolean;
+    if (this.usesProviderCode(identity) && identity.kind === 'phone') {
+      // The provider holds the code. We still own the tries and the expiry above, so five wrong guesses lock the
+      // challenge here whatever the provider does. If it can't answer, the guess is not held against the person.
+      let verdict: OtpVerdict;
+      try {
+        verdict = await this.otp!.check(identity.e164, code);
+      } catch (err) {
+        const provider = err instanceof SmsDeliveryError ? err.provider : 'unknown';
+        this.logger.warn(`otp check failed via ${provider} for ${maskPhone(identity.e164)}`);
+        return new AuthError('otp_check_failed');
+      }
+      if (verdict === 'expired') return new AuthError('otp_expired');
+      matches = verdict === 'valid';
+    } else {
+      const expected = hashOtp(this.config.phoneSecret, challenge.id, code);
+      matches = safeEqual(expected, challenge.code_hash);
+    }
+    if (!matches) {
       const u = await c.query<{ attempts: number }>(
         'UPDATE otp_challenges SET attempts = attempts + 1 WHERE id = $1 RETURNING attempts',
         [challenge.id],
@@ -252,23 +287,35 @@ export class AuthService {
     const { e164, identity } = this.phoneIdentity(input.phone, input.country);
     const now = this.clock();
     const { id, code, testMode } = await this.issueChallenge(identity, now);
+    if (!testMode) await this.deliverPhoneCode(identity, e164, id, code);
+    return this.requested();
+  }
 
-    if (!testMode) {
-      try {
+  /**
+   * Sends the code for a phone challenge: the OTP provider makes and sends its own (Arkesel), or Dyce's code goes out as
+   * a text. If delivery fails the challenge is deleted, so the failure doesn't use up the person's limits.
+   */
+  private async deliverPhoneCode(
+    identity: Identity,
+    e164: string,
+    challengeId: string,
+    code: string,
+  ): Promise<void> {
+    try {
+      if (this.usesProviderCode(identity)) {
+        await this.otp!.send(e164, { expiryMinutes: this.ttlMinutes() });
+      } else {
         await this.sms.send(
           e164,
           `Your Dyce code is ${code}. It expires in ${this.ttlMinutes()} minutes. Never share it.`,
         );
-      } catch (err) {
-        // Don't burn the user's rate limit on our provider's failure.
-        await this.pool.query('DELETE FROM otp_challenges WHERE id = $1', [id]);
-        const provider = err instanceof SmsDeliveryError ? err.provider : 'unknown';
-        this.logger.warn(`otp send failed via ${provider} to ${maskPhone(e164)}`);
-        throw new AuthError('sms_failed');
       }
+    } catch (err) {
+      await this.pool.query('DELETE FROM otp_challenges WHERE id = $1', [challengeId]);
+      const provider = err instanceof SmsDeliveryError ? err.provider : 'unknown';
+      this.logger.warn(`otp send failed via ${provider} to ${maskPhone(e164)}`);
+      throw new AuthError('sms_failed');
     }
-
-    return this.requested();
   }
 
   /**
@@ -413,19 +460,7 @@ export class AuthService {
     await this.assertFree(userId, identity);
     const now = this.clock();
     const { id, code, testMode } = await this.issueChallenge(identity, now);
-    if (!testMode) {
-      try {
-        await this.sms.send(
-          e164,
-          `Your Dyce code is ${code}. It expires in ${this.ttlMinutes()} minutes. Never share it.`,
-        );
-      } catch (err) {
-        await this.pool.query('DELETE FROM otp_challenges WHERE id = $1', [id]);
-        const provider = err instanceof SmsDeliveryError ? err.provider : 'unknown';
-        this.logger.warn(`otp send failed via ${provider} to ${maskPhone(e164)}`);
-        throw new AuthError('sms_failed');
-      }
-    }
+    if (!testMode) await this.deliverPhoneCode(identity, e164, id, code);
     return this.requested();
   }
 

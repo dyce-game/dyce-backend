@@ -1,5 +1,7 @@
 import { AuthService, OTP_LIMIT_PER_10_MIN, type AuthConfig } from '../../src/auth/auth.service.ts';
+import { hashPhone } from '../../src/auth/crypto.ts';
 import { TokenService } from '../../src/auth/tokens.ts';
+import { MemoryOtpProvider } from '../../src/sms/otp-provider.ts';
 import { MemorySmsProvider } from '../../src/sms/sms-provider.ts';
 import { createTestDb, type TestDb } from '../testing/testDb.ts';
 
@@ -416,6 +418,138 @@ describe('purgeExpired', () => {
     h.clock.advance(40 * 24 * 3600);
     const second = await h.auth.purgeExpired();
     expect(second.refresh).toBeGreaterThanOrEqual(1);
+  });
+});
+
+/** Phone codes made, sent and checked by the OTP provider (Arkesel, ADR-049); Dyce keeps the limits and the tries. */
+describe('provider-made codes', () => {
+  function providerHarness(overrides: Partial<AuthConfig> = {}) {
+    const h = harness(overrides);
+    const otp = new MemoryOtpProvider();
+    const auth = new AuthService(
+      db.app,
+      h.sms,
+      h.tokens,
+      { phoneSecret: SECRET, otpTtlSeconds: 300, refreshTtlDays: 30, ...overrides },
+      () => h.clock.now,
+      { warn: (m) => h.warnings.push(m) },
+      undefined,
+      otp,
+    );
+    return { ...h, auth, otp };
+  }
+
+  it('asks the provider for the code and sends no text of its own', async () => {
+    const h = providerHarness();
+    const p = freshPhone();
+    const res = await h.auth.requestOtp({ phone: p.input, country: 'NG' });
+    expect(res).toEqual({ resendAfterSeconds: 30, expiresInSeconds: 300 });
+    expect(h.otp.sent).toEqual([{ to: p.e164, medium: 'sms', expiryMinutes: 5 }]);
+    expect(h.sms.sent).toEqual([]);
+  });
+
+  it('signs in with the code the provider made, and not with a wrong one', async () => {
+    const h = providerHarness();
+    const p = freshPhone();
+    await h.auth.requestOtp({ phone: p.input, country: 'NG' });
+    await expect(
+      h.auth.verifyOtp({ phone: p.input, country: 'NG', code: '000000' }),
+    ).rejects.toEqual(
+      expect.objectContaining({ code: 'otp_invalid', details: { attemptsRemaining: 4 } }),
+    );
+    const session = await h.auth.verifyOtp({
+      phone: p.input,
+      country: 'NG',
+      code: h.otp.codeFor(p.e164),
+    });
+    expect(session.isNewUser).toBe(true);
+    expect(h.otp.checked.map((c) => c.to)).toEqual([p.e164, p.e164]);
+  });
+
+  it('locks after five wrong guesses even if the provider would still accept the right code', async () => {
+    const h = providerHarness();
+    const p = freshPhone();
+    await h.auth.requestOtp({ phone: p.input, country: 'NG' });
+    for (let i = 0; i < 5; i++) {
+      await h.auth
+        .verifyOtp({ phone: p.input, country: 'NG', code: '000000' })
+        .catch(() => undefined);
+    }
+    await expect(
+      h.auth.verifyOtp({ phone: p.input, country: 'NG', code: h.otp.codeFor(p.e164) }),
+    ).rejects.toEqual(expect.objectContaining({ code: 'otp_locked' }));
+    expect(h.otp.checked).toHaveLength(5); // the sixth guess never reached the provider
+  });
+
+  it('reports a code the provider says expired, without using up a try', async () => {
+    const h = providerHarness();
+    const p = freshPhone();
+    await h.auth.requestOtp({ phone: p.input, country: 'NG' });
+    h.otp.expire(p.e164);
+    await expect(
+      h.auth.verifyOtp({ phone: p.input, country: 'NG', code: '123456' }),
+    ).rejects.toEqual(expect.objectContaining({ code: 'otp_expired' }));
+    const row = await db.admin.query('SELECT attempts FROM otp_challenges WHERE phone_hash = $1', [
+      hashPhone(SECRET, p.e164),
+    ]);
+    expect(row.rows).toEqual([{ attempts: 0 }]);
+  });
+
+  it('is not held against the person when the provider cannot check (otp_check_failed, no try used)', async () => {
+    const h = providerHarness();
+    const p = freshPhone();
+    await h.auth.requestOtp({ phone: p.input, country: 'NG' });
+    h.otp.failCheckWith = 'provider down';
+    await expect(
+      h.auth.verifyOtp({ phone: p.input, country: 'NG', code: h.otp.codeFor(p.e164) }),
+    ).rejects.toEqual(expect.objectContaining({ code: 'otp_check_failed' }));
+    expect(h.warnings.join(' ')).not.toContain(p.e164);
+    h.otp.failCheckWith = null;
+    await expect(
+      h.auth.verifyOtp({ phone: p.input, country: 'NG', code: h.otp.codeFor(p.e164) }),
+    ).resolves.toMatchObject({ isNewUser: true });
+  });
+
+  it('a provider failure on send returns sms_failed and does not burn the rate limit', async () => {
+    const h = providerHarness();
+    const p = freshPhone();
+    h.otp.failSendWith = 'provider down';
+    await expect(h.auth.requestOtp({ phone: p.input, country: 'NG' })).rejects.toEqual(
+      expect.objectContaining({ code: 'sms_failed' }),
+    );
+    expect(h.warnings.join(' ')).not.toContain(p.e164);
+    h.otp.failSendWith = null;
+    await h.auth.requestOtp({ phone: p.input, country: 'NG' }); // allowed at once: the failed one was removed
+    expect(h.otp.sent).toHaveLength(1);
+  });
+
+  it('keeps the limits in front of the provider: cool-down, and no second text inside 30 seconds', async () => {
+    const h = providerHarness();
+    const p = freshPhone();
+    await h.auth.requestOtp({ phone: p.input, country: 'NG' });
+    await expect(h.auth.requestOtp({ phone: p.input, country: 'NG' })).rejects.toEqual(
+      expect.objectContaining({ code: 'otp_resend_too_soon' }),
+    );
+    expect(h.otp.sent).toHaveLength(1);
+  });
+
+  it('leaves the fixed test code local: nothing reaches the provider', async () => {
+    const h = providerHarness({ otpTestCode: '000000' });
+    const p = freshPhone();
+    await h.auth.requestOtp({ phone: p.input, country: 'NG' });
+    const session = await h.auth.verifyOtp({ phone: p.input, country: 'NG', code: '000000' });
+    expect(session.isNewUser).toBe(true);
+    expect(h.otp.sent).toEqual([]);
+    expect(h.otp.checked).toEqual([]);
+  });
+
+  it('leaves App Review demo logins local: nothing reaches the provider', async () => {
+    const h = providerHarness({ reviewCodes: new Map([['phone:+2348031239999', '482913']]) });
+    await h.auth.requestOtp({ phone: '08031239999', country: 'NG' });
+    const session = await h.auth.verifyOtp({ phone: '08031239999', country: 'NG', code: '482913' });
+    expect(session.isNewUser).toBe(true);
+    expect(h.otp.sent).toEqual([]);
+    expect(h.otp.checked).toEqual([]);
   });
 });
 

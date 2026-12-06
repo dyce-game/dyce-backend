@@ -2,6 +2,14 @@
 
 One entry per decision, newest first. App-side decisions (ADR-001 stack, 002 avatar system, 003 domain, 006 hoisted node_modules for Metro) are in `Dyce/docs/DECISIONS.md`.
 
+## ADR-049 · Phone codes are made and checked by Arkesel's OTP API · 2026-12-06
+
+Context: phone codes were made by Dyce and sent as plain SMS through Termii or Twilio (ADR-005). Arkesel has an OTP API that makes the code, sends it by SMS or voice, expires it and checks it, and it delivers well in Nigeria and Ghana.
+
+Decision: (1) `OtpProvider` (`apps/api/src/sms/otp-provider.ts`) has `send(e164, { expiryMinutes, medium })` and `check(e164, code)`. `ArkeselOtpProvider` calls `POST /api/otp/generate` (header `api-key`, 6-digit numeric code, expiry clamped to Arkesel's 1 to 10 minutes, sender id from `ARKESEL_SENDER_ID`, default `Dyce`) and `POST /api/otp/verify`; Arkesel's answer codes map to valid, invalid, expired or unavailable. (2) Dyce still keeps its own `otp_challenges` row for the 30 second resend gap, 3 codes per 10 minutes, 10 per day and 5 wrong tries, so the limits do not depend on the provider. The row carries only a throwaway hash in this mode: the real code is checked at Arkesel. (3) The local mode is unchanged and is used when `OTP_TEST_CODE` or an App Review login (`REVIEW_LOGINS`) matches, or when no Arkesel key is set (`SMS_DRIVER=console` or Termii or Twilio): Dyce makes and hashes the code as before. (4) Email codes are not touched. (5) When Arkesel cannot be reached while checking, the answer is `otp_check_failed` (502) and the guess is not counted against the person. (6) New env: `ARKESEL_API_KEY` (the main SMS key; the OTP endpoints refuse a sub-key), `ARKESEL_SENDER_ID` (at most 11 characters, must be registered with Arkesel), `ARKESEL_BASE_URL`. Termii and Twilio keep sending the invite SMS, which is not a code.
+
+Consequences: a code is now verified by a third party, so an Arkesel outage stops phone sign-in (email and App Review logins still work). The sender id has to be approved by Arkesel before real numbers get a branded sender. Voice codes are supported by the provider (`medium: voice`) but the app has no button for them yet. Owner: auth-onboarding-engineer.
+
 ## ADR-048 · Date of birth, asked once: in onboarding (optional) or at the first Pool game · 2026-12-06
 
 Context: the age gate asked for a birth year the first time someone picked Pool, and the app asked again every time a Pool game was sent or accepted until the answer existed (ADR-007: with only a year, 19 or older is the conservative adult line). People wanted to give it once, at sign-up, and be done.
