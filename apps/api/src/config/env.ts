@@ -49,6 +49,8 @@ export const envSchema = z
     /** The "from" name on the code, 11 characters at most, registered with Arkesel. */
     ARKESEL_SENDER_ID: z.string().min(1).max(11).default('Dyce'),
     ARKESEL_BASE_URL: optional(z.url()),
+    // Firebase project id (a public identifier, not a secret): turns on "Continue with Google" (ADR-050).
+    FIREBASE_PROJECT_ID: optional(z.string().min(1)),
     TERMII_API_KEY: optional(z.string().min(1)),
     TERMII_SENDER_ID: optional(z.string().min(1)),
     TERMII_BASE_URL: optional(z.url()),

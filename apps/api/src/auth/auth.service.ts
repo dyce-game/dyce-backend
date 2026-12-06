@@ -16,6 +16,11 @@ import type { OtpProvider, OtpVerdict } from '../sms/otp-provider.ts';
 import type { SmsProvider } from '../sms/sms-provider.ts';
 import { SmsDeliveryError } from '../sms/sms-provider.ts';
 import { AuthError } from './auth-error.ts';
+import {
+  FirebaseTokenError,
+  type GoogleIdentity,
+  type GoogleVerifier,
+} from './firebase-verifier.ts';
 import { reviewKey } from './review-logins.ts';
 import {
   generateOtp,
@@ -87,11 +92,13 @@ export class AuthService {
     private readonly email?: EmailProvider,
     /** Makes, sends and checks phone codes itself (Arkesel). Without it Dyce makes the code and `sms` delivers it. */
     private readonly otp?: OtpProvider,
+    /** Checks the Firebase token of "Continue with Google" (ADR-050). Without it that route answers `social_unavailable`. */
+    private readonly google?: GoogleVerifier,
   ) {}
 
   /** What this server offers, for the app to show or hide the email buttons. */
-  methods(): { phone: true; email: boolean } {
-    return { phone: true, email: this.email !== undefined };
+  methods(): { phone: true; email: boolean; google: boolean } {
+    return { phone: true, email: this.email !== undefined, google: this.google !== undefined };
   }
 
   private phoneIdentity(phone: string, country?: string): { e164: string; identity: Identity } {
@@ -384,6 +391,53 @@ export class AuthService {
       const failure = await this.consumeChallenge(c, identity, code, now);
       if (failure) return { ok: false, error: failure };
 
+      return this.signInIdentity(c, identity, now);
+    });
+
+    if (!outcome.ok) throw outcome.error;
+    return outcome.session;
+  }
+
+  /**
+   * Continue with Google (ADR-050). The app signs in with Google through Firebase and sends us the Firebase ID token;
+   * we check it, then treat the Google-verified email as the identity: a known address logs in, a new one creates an
+   * account, exactly like an email code that was entered correctly. So a person who signed up by email and later taps
+   * Google with the same address lands in the same account.
+   */
+  async signInWithGoogle(input: { idToken: string }): Promise<SessionResponse> {
+    if (!this.google) throw new AuthError('social_unavailable');
+    let who: GoogleIdentity;
+    try {
+      who = await this.google.verify(input.idToken);
+    } catch (err) {
+      if (err instanceof FirebaseTokenError) throw new AuthError('social_token_invalid');
+      this.logger.warn('google sign-in: could not check the Firebase token');
+      throw new AuthError('social_check_failed');
+    }
+    const address = normalizeEmail(who.email);
+    if (!address) throw new AuthError('social_token_invalid');
+    const identity: Identity = {
+      kind: 'email',
+      hash: hashEmail(this.config.phoneSecret, address),
+      column: 'email_hash',
+      hint: maskEmail(address),
+      key: reviewKey('email', address),
+    };
+    const now = this.clock();
+    const outcome = await withTx<
+      { ok: true; session: SessionResponse } | { ok: false; error: AuthError }
+    >(this.pool, (c) => this.signInIdentity(c, identity, now));
+    if (!outcome.ok) throw outcome.error;
+    return outcome.session;
+  }
+
+  /** Finds or creates the account behind a verified identity and starts its session. */
+  private async signInIdentity(
+    c: pg.PoolClient,
+    identity: Identity,
+    now: Date,
+  ): Promise<{ ok: true; session: SessionResponse } | { ok: false; error: AuthError }> {
+    {
       const u =
         identity.kind === 'phone'
           ? await c.query<UserRow>(
@@ -412,10 +466,7 @@ export class AuthService {
         ok: true,
         session: { ...tokens, userId: user.id, isNewUser: user.inserted, nextStep },
       };
-    });
-
-    if (!outcome.ok) throw outcome.error;
-    return outcome.session;
+    }
   }
 
   // ---- Adding the other way in to an account that is signed in ------------------------------

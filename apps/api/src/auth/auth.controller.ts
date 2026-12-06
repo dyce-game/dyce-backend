@@ -3,11 +3,13 @@ import { Throttle } from '@nestjs/throttler';
 import {
   emailOtpRequestSchema,
   emailOtpVerifySchema,
+  googleSignInSchema,
   otpRequestSchema,
   otpVerifySchema,
   refreshSchema,
   type EmailOtpRequest,
   type EmailOtpVerify,
+  type GoogleSignIn,
   type OtpRequest,
   type OtpVerify,
   type SessionResponse,
@@ -60,6 +62,16 @@ export class AuthController {
     @Body(new ZodPipe(emailOtpVerifySchema)) body: EmailOtpVerify,
   ): Promise<SessionResponse> {
     return this.auth.verifyEmailOtp(body);
+  }
+
+  /** Continue with Google (ADR-050): a Firebase ID token in, a Dyce session out. */
+  @Post('google')
+  @HttpCode(200)
+  @Throttle(OTP_THROTTLE)
+  signInWithGoogle(
+    @Body(new ZodPipe(googleSignInSchema)) body: GoogleSignIn,
+  ): Promise<SessionResponse> {
+    return this.auth.signInWithGoogle(body);
   }
 
   @Post('refresh')

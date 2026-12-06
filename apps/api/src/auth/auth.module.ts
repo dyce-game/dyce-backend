@@ -15,6 +15,7 @@ import type { EmailProvider } from '../email/email-provider.ts';
 import { AuthController, IdentityController } from './auth.controller.ts';
 import { AuthGuard } from './auth.guard.ts';
 import { AuthService } from './auth.service.ts';
+import { FirebaseVerifier, type GoogleVerifier } from './firebase-verifier.ts';
 import { parseReviewLogins } from './review-logins.ts';
 import { TokenService } from './tokens.ts';
 
@@ -23,6 +24,8 @@ const SMS_PROVIDER = Symbol('SMS_PROVIDER');
 const OTP_PROVIDER = Symbol('OTP_PROVIDER');
 /** `null` when EMAIL_AUTH_ENABLED=false: email sign-in is then off everywhere. */
 const EMAIL_PROVIDER = Symbol('EMAIL_PROVIDER');
+/** `null` without FIREBASE_PROJECT_ID: "Continue with Google" is then off (ADR-050). */
+const GOOGLE_VERIFIER = Symbol('GOOGLE_VERIFIER');
 const log = new Logger('Auth');
 
 /** Nightly housekeeping for spent OTP challenges and long-dead refresh tokens. */
@@ -61,6 +64,13 @@ export class AuthMaintenance {
       useFactory: (): OtpProvider | null => buildOtpProvider(validateEnv(process.env)),
     },
     {
+      provide: GOOGLE_VERIFIER,
+      useFactory: (): GoogleVerifier | null => {
+        const id = validateEnv(process.env).FIREBASE_PROJECT_ID;
+        return id ? new FirebaseVerifier(id) : null;
+      },
+    },
+    {
       provide: EMAIL_PROVIDER,
       useFactory: (): EmailProvider | null => {
         const env = validateEnv(process.env);
@@ -69,13 +79,14 @@ export class AuthMaintenance {
     },
     {
       provide: AuthService,
-      inject: [PG_POOL, SMS_PROVIDER, TokenService, EMAIL_PROVIDER, OTP_PROVIDER],
+      inject: [PG_POOL, SMS_PROVIDER, TokenService, EMAIL_PROVIDER, OTP_PROVIDER, GOOGLE_VERIFIER],
       useFactory: (
         pool: pg.Pool,
         sms: SmsProvider,
         tokens: TokenService,
         email: EmailProvider | null,
         otp: OtpProvider | null,
+        google: GoogleVerifier | null,
       ) => {
         const env = validateEnv(process.env);
         return new AuthService(
@@ -93,6 +104,7 @@ export class AuthMaintenance {
           { warn: (m) => log.warn(m) },
           email ?? undefined,
           otp ?? undefined,
+          google ?? undefined,
         );
       },
     },

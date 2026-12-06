@@ -75,7 +75,11 @@ export const emailOtpVerifySchema = emailOtpRequestSchema.extend({ code: otpCode
 export type EmailOtpVerify = z.infer<typeof emailOtpVerifySchema>;
 
 /** Which ways in this server offers (email can be switched off). Public, so the app can hide what is off. */
-export type AuthMethods = { phone: true; email: boolean };
+export type AuthMethods = { phone: true; email: boolean; google: boolean };
+
+/** Continue with Google (ADR-050): the Firebase ID token the app got after Google's own sign-in screen. */
+export const googleSignInSchema = z.object({ idToken: z.string().min(100).max(8192) });
+export type GoogleSignIn = z.infer<typeof googleSignInSchema>;
 
 export const refreshSchema = z.object({ refreshToken: z.string().min(20).max(256) });
 

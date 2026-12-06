@@ -85,7 +85,7 @@ describe('requestEmailOtp', () => {
 
   it('is off, and says so, when the server has no email provider', async () => {
     const h = harness({ withEmail: false });
-    expect(h.auth.methods()).toEqual({ phone: true, email: false });
+    expect(h.auth.methods()).toEqual({ phone: true, email: false, google: false });
     await expect(h.auth.requestEmailOtp({ email: freshEmail() })).rejects.toEqual(
       code('email_auth_disabled'),
     );
@@ -95,7 +95,7 @@ describe('requestEmailOtp', () => {
   });
 
   it('reports itself as available when there is a provider', () => {
-    expect(harness().auth.methods()).toEqual({ phone: true, email: true });
+    expect(harness().auth.methods()).toEqual({ phone: true, email: true, google: false });
   });
 
   it('enforces the 30 second resend cooldown, the 10 minute and the daily limits per address', async () => {
