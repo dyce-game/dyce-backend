@@ -210,7 +210,7 @@ try {
   });
   assert.equal(r.status, 201, r.text);
   assert.equal(r.json.profile.username, 'ada.o');
-  assert.equal(r.json.nextStep, 'contacts');
+  assert.equal(r.json.nextStep, 'birthdate'); // the optional date of birth comes next
   r = await call('POST', '/profile', { token: s1.accessToken, body: { username: 'another' } });
   assert.equal(r.status, 409);
   assert.equal(r.json.code, 'profile_exists');
@@ -528,8 +528,27 @@ try {
 
   // ---- age gate + onboarding + welcome bonus -----------------------------------------------------
   step = 'age gate';
-  r = await call('POST', '/profile/age-gate', { token: s1.accessToken, body: { birthYear: 1990 } });
-  assert.deepEqual(r.json, { isAdult: true });
+  for (const bad of [
+    { birthDate: '1990-02-30' },
+    { birthDate: '2999-01-01' },
+    { birthDate: 'x' },
+    {},
+  ]) {
+    r = await call('POST', '/profile/age-gate', { token: s1.accessToken, body: bad });
+    assert.equal(r.status, 422, `age gate refuses ${JSON.stringify(bad)}`);
+  }
+  r = await call('POST', '/profile/age-gate', {
+    token: s1.accessToken,
+    body: { birthDate: '1990-01-15' },
+  });
+  assert.deepEqual(r.json, { isAdult: true, nextStep: 'contacts' });
+  // set once, by date or (an older app) by year
+  r = await call('POST', '/profile/age-gate', {
+    token: s1.accessToken,
+    body: { birthDate: '1985-01-15' },
+  });
+  assert.equal(r.status, 409);
+  assert.equal(r.json.code, 'age_already_set');
   r = await call('POST', '/profile/age-gate', { token: s1.accessToken, body: { birthYear: 1985 } });
   assert.equal(r.status, 409);
   assert.equal(r.json.code, 'age_already_set');
@@ -537,6 +556,8 @@ try {
   step = 'onboarding';
   r = await call('POST', '/onboarding/steps/bogus', { token: s1.accessToken });
   assert.equal(r.status, 422);
+  r = await call('POST', '/onboarding/steps/birthdate', { token: s1.accessToken }); // skipping is allowed, answered or not
+  assert.equal(r.json.nextStep, 'contacts');
   r = await call('POST', '/onboarding/steps/contacts', { token: s1.accessToken });
   assert.equal(r.json.nextStep, 'avatar');
   r = await call('POST', '/onboarding/steps/avatar', { token: s1.accessToken });
@@ -640,7 +661,7 @@ try {
   step = 'resume';
   // (the second user picked a username in the messaging step and went no further)
   r = await call('GET', '/me', { token: s2.accessToken });
-  assert.equal(r.json.nextStep, 'contacts');
+  assert.equal(r.json.nextStep, 'birthdate');
 
   // ---- refresh rotation, reuse detection, logout ------------------------------------------------
   step = 'refresh';

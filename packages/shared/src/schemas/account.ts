@@ -83,6 +83,8 @@ export type DataExport = {
     xp: number;
     city: string | null;
     birthYear: number | null;
+    /** `YYYY-MM-DD`, or null when it was never given. */
+    birthDate: string | null;
     createdAt: string;
     requestPolicy: string;
     showOnline: boolean;

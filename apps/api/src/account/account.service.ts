@@ -137,11 +137,13 @@ export class AccountService {
       xp: number;
       city: string | null;
       birth_year: number | null;
+      birth_date: string | null;
       created_at: Date;
       request_policy: string;
       show_online: boolean;
     }>(
-      `SELECT username, display_name, level, xp, city, birth_year, created_at, request_policy, show_online
+      `SELECT username, display_name, level, xp, city, birth_year, to_char(birth_date, 'YYYY-MM-DD') AS birth_date,
+              created_at, request_policy, show_online
          FROM profiles WHERE id = $1`,
     );
     if (!profile) throw new AuthError('profile_required');
@@ -225,6 +227,7 @@ export class AccountService {
         xp: profile.xp,
         city: profile.city,
         birthYear: profile.birth_year,
+        birthDate: profile.birth_date,
         createdAt: profile.created_at.toISOString(),
         requestPolicy: profile.request_policy,
         showOnline: profile.show_online,

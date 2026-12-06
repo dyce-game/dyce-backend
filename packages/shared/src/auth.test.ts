@@ -1,5 +1,8 @@
 import { isNigerian, maskPhone, normalizePhone, regionOf } from './phone.ts';
 import {
+  ageGateSchema,
+  birthDateSchema,
+  isAdultByBirthDate,
   isAdultByBirthYear,
   nextOnboardingStep,
   otpVerifySchema,
@@ -94,9 +97,53 @@ describe('age rule (ADR-007)', () => {
   });
 });
 
+describe('date of birth', () => {
+  const on = (iso: string) => new Date(`${iso}T12:00:00Z`);
+
+  it('is an adult from the 18th birthday, not before', () => {
+    expect(isAdultByBirthDate('2008-06-01', on('2026-06-01'))).toBe(true); // 18 today
+    expect(isAdultByBirthDate('2008-06-02', on('2026-06-01'))).toBe(false); // 18 tomorrow
+    expect(isAdultByBirthDate('2008-12-31', on('2026-06-01'))).toBe(false);
+    expect(isAdultByBirthDate('2007-12-31', on('2026-06-01'))).toBe(true); // 18 since December
+    expect(isAdultByBirthDate('1990-01-01', on('2026-06-01'))).toBe(true);
+    expect(isAdultByBirthDate('2015-06-01', on('2026-06-01'))).toBe(false);
+  });
+
+  it('counts a 29 February birthday from 1 March in a year with no 29 February', () => {
+    expect(isAdultByBirthDate('2008-02-29', on('2026-02-28'))).toBe(false);
+    expect(isAdultByBirthDate('2008-02-29', on('2026-03-01'))).toBe(true);
+  });
+
+  it('accepts a real past date and refuses the rest', () => {
+    expect(birthDateSchema.safeParse('1994-03-09').success).toBe(true);
+    expect(birthDateSchema.safeParse('1900-01-01').success).toBe(true);
+    for (const bad of [
+      '1994-02-30', // no such day
+      '1994-13-01',
+      '2001-02-29', // not a leap year
+      '94-03-09',
+      '1994/03/09',
+      '1899-12-31',
+      '2999-01-01', // the future
+      '',
+    ]) {
+      expect(birthDateSchema.safeParse(bad).success).toBe(false);
+    }
+    expect(birthDateSchema.safeParse(20000101).success).toBe(false);
+  });
+
+  it('the age gate takes a date, or (an older app) a birth year', () => {
+    expect(ageGateSchema.safeParse({ birthDate: '1990-01-01' }).success).toBe(true);
+    expect(ageGateSchema.safeParse({ birthYear: 1990 }).success).toBe(true);
+    expect(ageGateSchema.safeParse({}).success).toBe(false);
+    expect(ageGateSchema.safeParse({ birthDate: '1990-02-30' }).success).toBe(false);
+  });
+});
+
 describe('nextOnboardingStep', () => {
   const base: OnboardingState = {
     hasProfile: false,
+    birthdate: false,
     contacts: false,
     avatar: false,
     bonusGranted: false,
@@ -104,14 +151,15 @@ describe('nextOnboardingStep', () => {
   };
   it('walks the spec order', () => {
     expect(nextOnboardingStep(base)).toBe('username');
-    expect(nextOnboardingStep({ ...base, hasProfile: true })).toBe('contacts');
-    expect(nextOnboardingStep({ ...base, hasProfile: true, contacts: true })).toBe('avatar');
-    expect(nextOnboardingStep({ ...base, hasProfile: true, contacts: true, avatar: true })).toBe(
-      'bonus',
-    );
+    expect(nextOnboardingStep({ ...base, hasProfile: true })).toBe('birthdate');
+    expect(nextOnboardingStep({ ...base, hasProfile: true, birthdate: true })).toBe('contacts');
+    const past = { ...base, hasProfile: true, birthdate: true };
+    expect(nextOnboardingStep({ ...past, contacts: true })).toBe('avatar');
+    expect(nextOnboardingStep({ ...past, contacts: true, avatar: true })).toBe('bonus');
     expect(
       nextOnboardingStep({
         hasProfile: true,
+        birthdate: true,
         contacts: true,
         avatar: true,
         bonusGranted: true,
@@ -121,6 +169,7 @@ describe('nextOnboardingStep', () => {
     expect(
       nextOnboardingStep({
         hasProfile: true,
+        birthdate: true,
         contacts: true,
         avatar: true,
         bonusGranted: true,
@@ -130,7 +179,16 @@ describe('nextOnboardingStep', () => {
   });
   it('resumes at the earliest unfinished step even if later ones are done', () => {
     expect(
-      nextOnboardingStep({ ...base, hasProfile: true, avatar: true, notifications: true }),
+      nextOnboardingStep({
+        ...base,
+        hasProfile: true,
+        birthdate: true,
+        avatar: true,
+        notifications: true,
+      }),
     ).toBe('contacts');
+    expect(
+      nextOnboardingStep({ ...base, hasProfile: true, avatar: true, notifications: true }),
+    ).toBe('birthdate');
   });
 });

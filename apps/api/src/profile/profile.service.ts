@@ -1,9 +1,11 @@
 import { randomInt } from 'node:crypto';
 import type pg from 'pg';
 import {
+  isAdultByBirthDate,
   isAdultByBirthYear,
   nextOnboardingStep,
   parseAvatar,
+  type AgeGateRequest,
   type AvatarConfig,
   type ProfileUpdate,
   type RequestPolicy,
@@ -135,15 +137,53 @@ export class ProfileService {
     return this.getMe(userId);
   }
 
+  /** The age gate and the onboarding birthday step: a date of birth, or (an older app) a birth year. */
+  async setAgeGate(
+    userId: string,
+    body: AgeGateRequest,
+  ): Promise<{ isAdult: boolean; nextStep?: NextStep }> {
+    return 'birthDate' in body
+      ? this.setBirthDate(userId, body.birthDate)
+      : this.setBirthYear(userId, body.birthYear);
+  }
+
   /**
-   * Age gate, shown the first time someone picks Pool. The birth year is stored the first time and
-   * can never change (the database enforces this too), so retrying years can't unlock Pool.
+   * The date of birth, asked once: in onboarding, or the first time someone sends or accepts a Pool game if the
+   * onboarding step was skipped. It is stored the first time and can never change (the database enforces this too),
+   * so retrying dates can't unlock Pool. The year is kept beside it for what already reads the year. Adult means 18
+   * or older today (UTC).
+   */
+  async setBirthDate(
+    userId: string,
+    birthDate: string,
+  ): Promise<{ isAdult: boolean; nextStep: NextStep }> {
+    const adult = isAdultByBirthDate(birthDate, this.clock());
+    const r = await this.pool.query<{ is_adult: boolean }>(
+      `UPDATE profiles
+          SET birth_date = $2::date, birth_year = $3, is_adult = $4,
+              onboarding = onboarding || '{"birthdate": true}'::jsonb
+        WHERE id = $1 AND birth_year IS NULL AND birth_date IS NULL RETURNING is_adult`,
+      [userId, birthDate, Number(birthDate.slice(0, 4)), adult],
+    );
+    if (r.rowCount === 0) {
+      const exists = await this.pool.query('SELECT 1 FROM profiles WHERE id = $1', [userId]);
+      throw new AuthError(exists.rowCount === 0 ? 'profile_required' : 'age_already_set');
+    }
+    return {
+      isAdult: r.rows[0]!.is_adult,
+      nextStep: nextOnboardingStep(await loadOnboardingState(this.pool, userId)),
+    };
+  }
+
+  /**
+   * The older age gate, by birth year only (an app from before the date of birth). The conservative rule of ADR-007
+   * applies: 19 or older by year. Also set once.
    */
   async setBirthYear(userId: string, birthYear: number): Promise<{ isAdult: boolean }> {
     const adult = isAdultByBirthYear(birthYear, this.clock().getUTCFullYear());
     const r = await this.pool.query<{ is_adult: boolean }>(
-      `UPDATE profiles SET birth_year = $2, is_adult = $3
-        WHERE id = $1 AND birth_year IS NULL RETURNING is_adult`,
+      `UPDATE profiles SET birth_year = $2, is_adult = $3, onboarding = onboarding || '{"birthdate": true}'::jsonb
+        WHERE id = $1 AND birth_year IS NULL AND birth_date IS NULL RETURNING is_adult`,
       [userId, birthYear, adult],
     );
     if (r.rowCount === 0) {

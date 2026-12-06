@@ -30,7 +30,7 @@ const name = () => `tester${++n}_${randomBytes(2).toString('hex')}`;
 const code = (c: string) => expect.objectContaining({ code: c });
 
 describe('createProfile', () => {
-  it('creates the profile and moves onboarding to the contacts step', async () => {
+  it('creates the profile and moves onboarding to the date of birth step', async () => {
     const id = await bareUser();
     const username = name();
     const me = await profiles.createProfile(id, { username, displayName: 'Ada' });
@@ -41,7 +41,7 @@ describe('createProfile', () => {
       level: 1,
       xp: 0,
     });
-    expect(me.nextStep).toBe('contacts');
+    expect(me.nextStep).toBe('birthdate');
   });
 
   it('defaults the display name to the username', async () => {
@@ -136,11 +136,12 @@ describe('getMe', () => {
 });
 
 describe('onboarding order and resume', () => {
-  it('walks username -> contacts -> avatar -> bonus -> notifications -> done', async () => {
+  it('walks username -> birthdate -> contacts -> avatar -> bonus -> notifications -> done', async () => {
     const id = await bareUser();
     expect((await profiles.getMe(id)).nextStep).toBe('username');
     await profiles.createProfile(id, { username: name() });
-    expect((await profiles.getMe(id)).nextStep).toBe('contacts');
+    expect((await profiles.getMe(id)).nextStep).toBe('birthdate');
+    expect((await profiles.completeStep(id, 'birthdate')).nextStep).toBe('contacts');
     expect((await profiles.completeStep(id, 'contacts')).nextStep).toBe('avatar');
     expect((await profiles.completeStep(id, 'avatar')).nextStep).toBe('bonus');
     const bonus = await profiles.claimWelcomeBonus(id);
@@ -156,12 +157,15 @@ describe('onboarding order and resume', () => {
     const id = await bareUser();
     await profiles.createProfile(id, { username: name() });
     await profiles.completeStep(id, 'notifications');
-    expect((await profiles.getMe(id)).nextStep).toBe('contacts'); // contacts still outstanding
+    expect((await profiles.getMe(id)).nextStep).toBe('birthdate'); // the date of birth is still outstanding
+    await profiles.completeStep(id, 'birthdate');
+    expect((await profiles.getMe(id)).nextStep).toBe('contacts'); // then contacts
   });
 
   it('step completion is idempotent', async () => {
     const id = await bareUser();
     await profiles.createProfile(id, { username: name() });
+    await profiles.completeStep(id, 'birthdate');
     await profiles.completeStep(id, 'contacts');
     expect((await profiles.completeStep(id, 'contacts')).nextStep).toBe('avatar');
   });
@@ -176,8 +180,91 @@ describe('onboarding order and resume', () => {
     const id = await bareUser();
     await profiles.createProfile(id, { username: name() });
     await db.admin.query(`UPDATE profiles SET avatar = '{"v":1}'::jsonb WHERE id = $1`, [id]);
+    await profiles.completeStep(id, 'birthdate');
     await profiles.completeStep(id, 'contacts');
     expect((await profiles.getMe(id)).nextStep).toBe('bonus');
+  });
+});
+
+describe('date of birth (onboarding step and the Pool age gate)', () => {
+  // The test clock is 1 June 2026.
+  it('a date of birth makes an adult at 18 exactly, and a minor the day before', async () => {
+    const adultId = await bareUser();
+    const minorId = await bareUser();
+    await profiles.createProfile(adultId, { username: name() });
+    await profiles.createProfile(minorId, { username: name() });
+    expect(await profiles.setBirthDate(adultId, '2008-06-01')).toMatchObject({ isAdult: true }); // 18 today
+    expect(await profiles.setBirthDate(minorId, '2008-06-02')).toMatchObject({ isAdult: false }); // 18 tomorrow
+    expect((await profiles.getMe(adultId)).profile?.isAdult).toBe(true);
+    expect((await profiles.getMe(minorId)).profile?.isAdult).toBe(false);
+  });
+
+  it('keeps the year beside the date, and answers the onboarding step', async () => {
+    const id = await bareUser();
+    await profiles.createProfile(id, { username: name() });
+    expect((await profiles.getMe(id)).nextStep).toBe('birthdate');
+    const r = await profiles.setBirthDate(id, '1994-03-09');
+    expect(r).toEqual({ isAdult: true, nextStep: 'contacts' });
+    const row = await db.admin.query(
+      `SELECT to_char(birth_date, 'YYYY-MM-DD') AS d, birth_year FROM profiles WHERE id = $1`,
+      [id],
+    );
+    expect(row.rows[0]).toEqual({ d: '1994-03-09', birth_year: 1994 });
+  });
+
+  it('is set once: no second date, and the database refuses a change too', async () => {
+    const id = await bareUser();
+    await profiles.createProfile(id, { username: name() });
+    await profiles.setBirthDate(id, '2012-01-01');
+    await expect(profiles.setBirthDate(id, '1990-01-01')).rejects.toEqual(code('age_already_set'));
+    await expect(profiles.setBirthYear(id, 1990)).rejects.toEqual(code('age_already_set'));
+    await expect(
+      db.admin.query(`UPDATE profiles SET birth_date = '1990-01-01' WHERE id = $1`, [id]),
+    ).rejects.toThrow('dyce:age_already_set');
+    expect((await profiles.getMe(id)).profile?.isAdult).toBe(false);
+  });
+
+  it('skipping the step is enough to move on, and the gate can still ask later', async () => {
+    const id = await bareUser();
+    await profiles.createProfile(id, { username: name() });
+    expect((await profiles.completeStep(id, 'birthdate')).nextStep).toBe('contacts');
+    // skipped: no age on file, so a first Pool use still asks (and answers) it
+    expect(await profiles.setBirthDate(id, '1990-05-05')).toMatchObject({ isAdult: true });
+  });
+
+  it('the older birth-year gate still works for an app that has not been updated', async () => {
+    const id = await bareUser();
+    await profiles.createProfile(id, { username: name() });
+    expect(await profiles.setAgeGate(id, { birthYear: 2000 })).toEqual({ isAdult: true });
+    expect((await profiles.getMe(id)).nextStep).toBe('contacts'); // answered, so the step is done
+    const other = await bareUser();
+    await profiles.createProfile(other, { username: name() });
+    expect(await profiles.setAgeGate(other, { birthDate: '2000-01-01' })).toMatchObject({
+      isAdult: true,
+    });
+  });
+
+  it('needs a profile first', async () => {
+    await expect(profiles.setBirthDate(await bareUser(), '2000-01-01')).rejects.toEqual(
+      code('profile_required'),
+    );
+  });
+
+  it('deleting the account forgets the date, even though it can never be changed otherwise', async () => {
+    const id = await bareUser();
+    await profiles.createProfile(id, { username: name() });
+    await profiles.setBirthDate(id, '1991-07-07');
+    await db.admin.query('SELECT request_account_deletion($1)', [id]);
+    await db.admin.query(
+      "UPDATE account_deletions SET execute_after = now() - interval '1 minute' WHERE user_id = $1",
+      [id],
+    );
+    await db.admin.query('SELECT anonymise_account($1)', [id]);
+    const row = await db.admin.query(
+      `SELECT birth_date, birth_year, is_adult FROM profiles WHERE id = $1`,
+      [id],
+    );
+    expect(row.rows[0]).toEqual({ birth_date: null, birth_year: null, is_adult: false });
   });
 });
 

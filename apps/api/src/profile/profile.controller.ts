@@ -14,6 +14,7 @@ import {
 import { z } from 'zod';
 import {
   ageGateSchema,
+  type AgeGateRequest,
   clientStepSchema,
   profileCreateSchema,
   profileUpdateSchema,
@@ -68,9 +69,9 @@ export class ProfileController {
   @HttpCode(200)
   ageGate(
     @CurrentUser() user: AuthContext,
-    @Body(new ZodPipe(ageGateSchema)) body: { birthYear: number },
+    @Body(new ZodPipe(ageGateSchema)) body: AgeGateRequest,
   ) {
-    return this.profiles.setBirthYear(user.userId, body.birthYear);
+    return this.profiles.setAgeGate(user.userId, body);
   }
 
   /** Pick (or change) your look. Counts as the onboarding "avatar" step. */

@@ -90,21 +90,62 @@ export const profileCreateSchema = z.object({
 });
 export type ProfileCreate = z.infer<typeof profileCreateSchema>;
 
-/** Age gate (first time a user picks Pool). Birth year only; see ADR-007 for the conservative rule. */
-export const ageGateSchema = z.object({
-  birthYear: z.number().int().min(1900).max(2100),
-});
+/** A calendar date as `YYYY-MM-DD` that really exists (no 2001-02-30). */
+function isRealDate(value: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!m) return false;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const date = new Date(Date.UTC(y, mo - 1, d));
+  return date.getUTCFullYear() === y && date.getUTCMonth() === mo - 1 && date.getUTCDate() === d;
+}
+
+/** Today in UTC as `YYYY-MM-DD`. */
+export function todayIso(now: Date = new Date()): string {
+  return now.toISOString().slice(0, 10);
+}
+
+/** A date of birth: a real date, 1900 or later, not in the future. */
+export const birthDateSchema = z
+  .string()
+  .refine(isRealDate, 'Enter a real date')
+  .refine((v) => v >= '1900-01-01', 'Enter a real date')
+  .refine((v) => v <= todayIso(), 'A date of birth cannot be in the future');
+
+/**
+ * Age gate and the onboarding birthday step. The date of birth is asked once, either in onboarding or, if that was
+ * skipped, the first time someone sends or accepts a Pool game, and is never asked again. `birthYear` is the older
+ * form (an app from before the date of birth existed); it keeps working, with the conservative rule of ADR-007.
+ */
+export const ageGateSchema = z.union([
+  z.object({ birthDate: birthDateSchema }),
+  z.object({ birthYear: z.number().int().min(1900).max(2100) }),
+]);
+export type AgeGateRequest = z.infer<typeof ageGateSchema>;
 
 /** The adult rule from ADR-007: with only a birth year, 19+ is certainly 18+. */
 export function isAdultByBirthYear(birthYear: number, currentYear: number): boolean {
   return currentYear - birthYear >= 19;
 }
 
+/** With the full date the rule is exact: 18 or older today (UTC). A 29 February birthday counts from 1 March. */
+export function isAdultByBirthDate(birthDate: string, now: Date = new Date()): boolean {
+  const [by, bm, bd] = birthDate.split('-').map(Number) as [number, number, number];
+  const ny = now.getUTCFullYear();
+  const nm = now.getUTCMonth() + 1;
+  const nd = now.getUTCDate();
+  if (ny - by !== 18) return ny - by > 18;
+  return nm > bm || (nm === bm && nd >= bd);
+}
+
 // ---- Onboarding ----------------------------------------------------------------------------
 
-/** Order from docs/SPEC.md section 4: Phone -> Code -> Username -> Contacts -> Avatar -> Bonus -> Notifications. */
+/**
+ * Order from docs/SPEC.md section 4: Phone -> Code -> Username -> Date of birth (optional) -> Contacts -> Avatar ->
+ * Bonus -> Notifications.
+ */
 export const ONBOARDING_STEPS = [
   'username',
+  'birthdate',
   'contacts',
   'avatar',
   'bonus',
@@ -113,12 +154,17 @@ export const ONBOARDING_STEPS = [
 export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
 export type NextStep = OnboardingStep | 'done';
 
-/** Steps the client reports as finished (done or skipped). `username` and `bonus` are derived server-side. */
-export const clientStepSchema = z.enum(['contacts', 'avatar', 'notifications']);
+/**
+ * Steps the client reports as finished (done or skipped). `username` and `bonus` are derived server-side. `birthdate`
+ * is reported when it is skipped; entering a date answers it by itself.
+ */
+export const clientStepSchema = z.enum(['birthdate', 'contacts', 'avatar', 'notifications']);
 export type ClientStep = z.infer<typeof clientStepSchema>;
 
 export type OnboardingState = {
   hasProfile: boolean;
+  /** A date of birth was entered, or the step was skipped. */
+  birthdate: boolean;
   contacts: boolean;
   avatar: boolean;
   bonusGranted: boolean;
@@ -128,6 +174,7 @@ export type OnboardingState = {
 /** Where a (re)launched app should resume. Pure, so the server and the app agree. */
 export function nextOnboardingStep(s: OnboardingState): NextStep {
   if (!s.hasProfile) return 'username';
+  if (!s.birthdate) return 'birthdate';
   if (!s.contacts) return 'contacts';
   if (!s.avatar) return 'avatar';
   if (!s.bonusGranted) return 'bonus';

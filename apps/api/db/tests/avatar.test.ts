@@ -38,6 +38,7 @@ describe('choosing a look', () => {
 
   it('saves a starter look, counts as the avatar step, and can be changed later', async () => {
     const id = await person();
+    await profiles.completeStep(id, 'birthdate');
     await profiles.completeStep(id, 'contacts');
     const r = await profiles.setAvatar(id, { v: 1, preset: 'dyce_av_042' });
     expect(r.avatar).toEqual({ v: 1, preset: 'dyce_av_042' });
