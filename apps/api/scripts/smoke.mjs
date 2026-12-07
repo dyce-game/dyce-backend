@@ -36,6 +36,9 @@ try {
   const admin = new pg.Pool({
     connectionString: `postgres://postgres:postgres@127.0.0.1:${pgPort}/dyce`,
   });
+  // An idle connection that Postgres closes (it is stopped when a step fails) emits 'error' on the pool; with no listener
+  // Node crashes and hides the real failure.
+  admin.on('error', () => undefined);
   await migrate(admin);
   await admin.query(`CREATE ROLE dyce_app LOGIN PASSWORD 'dyce_app' IN ROLE dyce_api`);
   await admin.end();

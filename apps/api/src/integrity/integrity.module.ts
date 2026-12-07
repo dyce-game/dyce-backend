@@ -92,7 +92,13 @@ export class IntegrityMaintenance {
       inject: [ConfigService],
       useFactory: (config: ConfigService): pg.Pool | null => {
         const url = config.get<string>('ADMIN_DATABASE_URL');
-        return url ? new pg.Pool({ connectionString: url, max: 3 }) : null;
+        if (!url) return null;
+        const pool = new pg.Pool({ connectionString: url, max: 3 });
+        // an idle connection closed by Postgres must not crash the API (see DbModule)
+        pool.on('error', (err) =>
+          new Logger('IntegrityDb').warn(`idle admin connection dropped: ${err.message}`),
+        );
+        return pool;
       },
     },
     {
