@@ -2,6 +2,14 @@
 
 One entry per decision, newest first. App-side decisions (ADR-001 stack, 002 avatar system, 003 domain, 006 hoisted node_modules for Metro) are in `Dyce/docs/DECISIONS.md`.
 
+## ADR-051 · Deleting a person by hand is `admin_delete_account`, never `DELETE FROM users` · 2026-12-07
+
+Context: removing a test account (`kemdi.plays`) in the Supabase table editor failed with `dyce:ledger_is_append_only`. A person's wallet and ledger entries reference their `users` row and the ledger is append-only (ADR-004, migration 0004), so a row with money history can never be deleted, and must not be: the money history outlives the person (ADR-037).
+
+Decision: deleting means `anonymise_account` (ADR-037), which the app runs after a 30 day grace period. Migration 0035 adds `admin_delete_account(username)` for the owner to run in the SQL editor (`SELECT admin_delete_account('kemdi.plays');`): it requests the deletion, skips the grace period, and anonymises in one statement (all or nothing; `dyce:still_in_space` while the person sits in a waiting or live space, `dyce:user_not_found`, `dyce:account_deleted`). It returns the new `deleted_<hash>` username, and the old username is free again. It is not granted to the API role. Tests: `db/tests/admin-delete-account.test.ts`.
+
+Consequences: no table-editor deletes of people (nothing is lost: the trigger refuses). The ledger entries of a deleted account remain, balanced by the one clearing entry. Needs migration 0035 on production, run by hand with the owner login like the others.
+
 ## ADR-050 · Continue with Google: Firebase Authentication on the phone, the Firebase token checked here · 2026-12-06
 
 Context: the welcome and login screens offer Google (ADR-026 in the app repo) and the buttons did nothing. We chose Firebase Authentication for the Google part (the person's choice) and need Dyce's own session at the end, because everything else here (the JWT, refresh tokens, onboarding) is ours.
