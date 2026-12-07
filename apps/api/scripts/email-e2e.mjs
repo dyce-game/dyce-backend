@@ -63,6 +63,10 @@ const mockPort = mock.address().port;
 const KEY = 're_mock_key_123';
 const baseEnv = (extra = {}) => ({
   ...process.env,
+  // Hermetic: a developer's own apps/api/.env (real SMS, an Arkesel key, a Firebase project) must never reach a test run.
+  SMS_DRIVER: 'console',
+  ARKESEL_API_KEY: '',
+  FIREBASE_PROJECT_ID: '',
   NODE_ENV: 'test',
   PORT: String(apiPort),
   DATABASE_URL: `postgres://dyce_app:dyce_app@127.0.0.1:${pgPort}/dyce`,
@@ -127,6 +131,9 @@ try {
   const admin = new pg.Pool({
     connectionString: `postgres://postgres:postgres@127.0.0.1:${pgPort}/dyce`,
   });
+  // An idle connection that Postgres closes (it is stopped when a step fails) emits 'error' on the pool; with no listener
+  // Node crashes and hides the real failure.
+  admin.on('error', () => undefined);
   await migrate(admin);
   await admin.query(`CREATE ROLE dyce_app LOGIN PASSWORD 'dyce_app' IN ROLE dyce_api`);
 
@@ -160,7 +167,8 @@ try {
   step = 'methods';
   const methods = await call('GET', '/auth/methods');
   assert.equal(methods.status, 200);
-  assert.deepEqual(methods.json, { phone: true, email: true });
+  // google is off here: no FIREBASE_PROJECT_ID in this environment (ADR-050)
+  assert.deepEqual(methods.json, { phone: true, email: true, google: false });
 
   step = 'validation';
   for (const bad of ['', 'nope', 'a@b', 'x@@y.com']) {
@@ -304,7 +312,7 @@ try {
   api.stderr.on('data', (d) => (logs += d));
   await waitForApi();
   const off = await call('GET', '/auth/methods');
-  assert.deepEqual(off.json, { phone: true, email: false });
+  assert.deepEqual(off.json, { phone: true, email: false, google: false });
   const refused = await call('POST', '/auth/email/otp/request', {
     body: { email: 'a.b@example.com' },
   });

@@ -29,6 +29,10 @@ const pgdb = new EmbeddedPostgres({
 const TOKEN = 'm'.repeat(40);
 const baseEnv = (extra = {}) => ({
   ...process.env,
+  // Hermetic: a developer's own apps/api/.env (real SMS, an Arkesel key, a Firebase project) must never reach a test run.
+  SMS_DRIVER: 'console',
+  ARKESEL_API_KEY: '',
+  FIREBASE_PROJECT_ID: '',
   NODE_ENV: 'test',
   PORT: String(apiPort),
   DATABASE_URL: `postgres://dyce_app:dyce_app@127.0.0.1:${pgPort}/dyce`,
@@ -105,6 +109,9 @@ try {
   const admin = new pg.Pool({
     connectionString: `postgres://postgres:postgres@127.0.0.1:${pgPort}/dyce`,
   });
+  // An idle connection that Postgres closes (it is stopped when a step fails) emits 'error' on the pool; with no listener
+  // Node crashes and hides the real failure.
+  admin.on('error', () => undefined);
   await migrate(admin);
   await admin.query(`CREATE ROLE dyce_app LOGIN PASSWORD 'dyce_app' IN ROLE dyce_api`);
   await admin.query(

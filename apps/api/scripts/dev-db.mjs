@@ -29,6 +29,7 @@ if (fresh) await server.createDatabase('dyce');
 const admin = new pg.Pool({
   connectionString: `postgres://postgres:postgres@127.0.0.1:${port}/dyce`,
 });
+admin.on('error', () => undefined); // see scripts/email-e2e.mjs
 const { applied } = await migrate(admin);
 await admin.query(`DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'dyce_app') THEN
